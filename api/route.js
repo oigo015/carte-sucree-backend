@@ -186,7 +186,15 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+  // A Google API key only ever contains A-Z, a-z, 0-9, "_" and "-". Anything
+  // else (a full-width space or an invisible character picked up while
+  // copying, quotes, line breaks) would make the request fail before it
+  // reaches Google, so it is dropped here.
+  const rawKey = String(process.env.GOOGLE_MAPS_API_KEY || '');
+  const apiKey = rawKey.replace(/[^A-Za-z0-9_\-]/g, '');
+  if (apiKey.length !== rawKey.length) {
+    console.warn('GOOGLE_MAPS_API_KEY: removed ' + (rawKey.length - apiKey.length) + ' unexpected character(s)');
+  }
   if (!apiKey) {
     res.status(500).json({ error: 'server_misconfigured' });
     return;
@@ -220,7 +228,12 @@ module.exports = async function handler(req, res) {
     // most one Routes API call, so no walking fallback is requested.
     res.status(200).json({ available: false });
   } catch (err) {
-    console.error('route handler error', err && (err.status || err.name || err.message));
+    // Say what went wrong, but never write the key into the logs.
+    const detail = err ? [err.status, err.name, err.message, err.cause && (err.cause.code || err.cause.message)]
+      .filter(function (v) { return v !== undefined && v !== null && v !== ''; })
+      .map(function (v) { return String(v).split(apiKey).join('[key]').replace(/AIza[0-9A-Za-z_\-]{8,}/g, '[key]'); })
+      .join(' | ') : 'unknown';
+    console.error('route handler error', detail);
     res.status(502).json({ error: 'upstream_failed' });
   }
 };
